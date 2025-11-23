@@ -6,44 +6,77 @@ import type { User } from '../types';
 import PageTransition from '../components/PageTransition';
 import { useNotification } from '../context/NotificationContext';
 
-const initialUsers: User[] = [
-    { id: '1', name: 'John Doe', email: 'john@example.com', role: 'admin', status: 'active', avatar: 'https://images.unsplash.com/photo-1472099645785-5658abf4ff4e?ixlib=rb-1.2.1&ixid=eyJhcHBfaWQiOjEyMDd9&auto=format&fit=facearea&facepad=2&w=256&h=256&q=80' },
-    { id: '2', name: 'Jane Smith', email: 'jane@example.com', role: 'editor', status: 'active', avatar: 'https://images.unsplash.com/photo-1494790108377-be9c29b29330?ixlib=rb-1.2.1&ixid=eyJhcHBfaWQiOjEyMDd9&auto=format&fit=facearea&facepad=2&w=256&h=256&q=80' },
-    { id: '3', name: 'Bob Johnson', email: 'bob@example.com', role: 'viewer', status: 'inactive', avatar: 'https://images.unsplash.com/photo-1519244703995-f4e0f30006d5?ixlib=rb-1.2.1&ixid=eyJhcHBfaWQiOjEyMDd9&auto=format&fit=facearea&facepad=2&w=256&h=256&q=80' },
-];
+import { getUsers, createUser, updateUser, deleteUser } from '../api/users';
 
 const Users: React.FC = () => {
-    const [users, setUsers] = useState<User[]>(initialUsers);
+    const [users, setUsers] = useState<User[]>([]);
+    const [isLoading, setIsLoading] = useState(true);
     const [isModalOpen, setIsModalOpen] = useState(false);
     const [editingUser, setEditingUser] = useState<User | undefined>(undefined);
     const { addNotification } = useNotification();
 
-    const handleAddUser = (data: Omit<User, 'id' | 'avatar'>) => {
+    const fetchUsers = async () => {
+        try {
+            const data = await getUsers();
+            setUsers(data);
+        } catch (error) {
+            addNotification('error', 'Failed to fetch users');
+            console.error(error);
+        } finally {
+            setIsLoading(false);
+        }
+    };
+
+    React.useEffect(() => {
+        fetchUsers();
+    }, []);
+
+    const handleAddUser = async (data: Omit<User, 'id' | 'avatar'>) => {
         const newUser: User = {
             id: crypto.randomUUID(),
             ...data,
             avatar: `https://ui-avatars.com/api/?name=${data.name}`,
         };
-        setUsers([...users, newUser]);
-        setIsModalOpen(false);
-        addNotification('success', 'User created successfully');
+        try {
+            await createUser(newUser);
+            setUsers([...users, newUser]);
+            setIsModalOpen(false);
+            addNotification('success', 'User created successfully');
+        } catch (error) {
+            addNotification('error', 'Failed to create user');
+            console.error(error);
+        }
     };
 
-    const handleEditUser = (data: Partial<User>) => {
+    const handleEditUser = async (data: Partial<User>) => {
         if (!editingUser) return;
-        const updatedUsers = users.map((user) =>
-            user.id === editingUser.id ? { ...user, ...data } : user
-        );
-        setUsers(updatedUsers);
-        setIsModalOpen(false);
-        setEditingUser(undefined);
-        addNotification('success', 'User updated successfully');
+        const updatedUser = { ...editingUser, ...data } as User;
+
+        try {
+            await updateUser(updatedUser);
+            const updatedUsers = users.map((user) =>
+                user.id === editingUser.id ? updatedUser : user
+            );
+            setUsers(updatedUsers);
+            setIsModalOpen(false);
+            setEditingUser(undefined);
+            addNotification('success', 'User updated successfully');
+        } catch (error) {
+            addNotification('error', 'Failed to update user');
+            console.error(error);
+        }
     };
 
-    const handleDeleteUser = (userId: string) => {
+    const handleDeleteUser = async (userId: string) => {
         if (window.confirm('Are you sure you want to delete this user?')) {
-            setUsers(users.filter((user) => user.id !== userId));
-            addNotification('success', 'User deleted successfully');
+            try {
+                await deleteUser(userId);
+                setUsers(users.filter((user) => user.id !== userId));
+                addNotification('success', 'User deleted successfully');
+            } catch (error) {
+                addNotification('error', 'Failed to delete user');
+                console.error(error);
+            }
         }
     };
 
@@ -76,7 +109,13 @@ const Users: React.FC = () => {
                     </button>
                 </div>
 
-                <UserTable users={users} onEdit={openEditModal} onDelete={handleDeleteUser} />
+                {isLoading ? (
+                    <div className="flex justify-center items-center h-64">
+                        <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary-600"></div>
+                    </div>
+                ) : (
+                    <UserTable users={users} onEdit={openEditModal} onDelete={handleDeleteUser} />
+                )}
 
                 {isModalOpen && (
                     <UserModal
