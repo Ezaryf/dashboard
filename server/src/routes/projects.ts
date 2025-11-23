@@ -40,15 +40,27 @@ router.post('/', async (req: Request, res: Response) => {
 router.put('/:id', async (req: Request, res: Response) => {
     const { id } = req.params;
     const { name, description, status, dueDate, progress } = req.body;
+    console.log(`[PUT] Updating project ${id}`, { name, description, status, dueDate, progress });
+
+    let formattedDate = dueDate;
+    if (dueDate) {
+        try {
+            formattedDate = new Date(dueDate).toISOString().split('T')[0];
+        } catch (e) {
+            console.error('Invalid date format:', dueDate);
+            // Fallback to original or handle error
+        }
+    }
+
     try {
         await pool.query(
             'UPDATE projects SET name = ?, description = ?, status = ?, due_date = ?, progress = ? WHERE id = ?',
-            [name, description, status, dueDate, progress, id]
+            [name, description, status, formattedDate, progress, id]
         );
         res.json({ message: 'Project updated successfully' });
     } catch (error) {
         console.error('Error updating project:', error);
-        res.status(500).json({ error: 'Internal Server Error' });
+        res.status(500).json({ error: 'Internal Server Error', details: (error as any).message });
     }
 });
 
