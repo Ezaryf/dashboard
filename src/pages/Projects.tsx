@@ -22,44 +22,9 @@ import { CSS } from '@dnd-kit/utilities';
 import type { Project } from '../types';
 import PageTransition from '../components/PageTransition';
 
-const initialProjects: Project[] = [
-    {
-        id: '1',
-        name: 'Website Redesign',
-        description: 'Redesigning the corporate website with new branding.',
-        status: 'in-progress',
-        dueDate: '2023-12-01',
-        assignees: [],
-        progress: 60,
-    },
-    {
-        id: '2',
-        name: 'Mobile App Launch',
-        description: 'Preparing for the iOS and Android app launch.',
-        status: 'todo',
-        dueDate: '2024-01-15',
-        assignees: [],
-        progress: 0,
-    },
-    {
-        id: '3',
-        name: 'Internal Dashboard',
-        description: 'Building an analytics dashboard for the sales team.',
-        status: 'review',
-        dueDate: '2023-11-30',
-        assignees: [],
-        progress: 90,
-    },
-    {
-        id: '4',
-        name: 'Marketing Campaign',
-        description: 'Q4 marketing campaign planning and execution.',
-        status: 'done',
-        dueDate: '2023-10-31',
-        assignees: [],
-        progress: 100,
-    },
-];
+import { getProjects, createProject, updateProject, deleteProject } from '../api/projects';
+import ProjectModal from '../components/ProjectModal';
+import { useNotification } from '../context/NotificationContext';
 
 const SortableProjectCard = ({ project }: { project: Project }) => {
     const {
@@ -129,8 +94,62 @@ const SortableProjectCard = ({ project }: { project: Project }) => {
 };
 
 const Projects: React.FC = () => {
-    const [projects, setProjects] = useState<Project[]>(initialProjects);
+    const [projects, setProjects] = useState<Project[]>([]);
     const [activeId, setActiveId] = useState<string | null>(null);
+    const [isModalOpen, setIsModalOpen] = useState(false);
+    const [editingProject, setEditingProject] = useState<Project | undefined>(undefined);
+    const { addNotification } = useNotification();
+
+    const fetchProjects = async () => {
+        try {
+            const data = await getProjects();
+            setProjects(data);
+        } catch (error) {
+            console.error(error);
+            addNotification('error', 'Failed to fetch projects');
+        }
+    };
+
+    React.useEffect(() => {
+        fetchProjects();
+    }, []);
+
+    const handleCreateProject = async (data: Omit<Project, 'id' | 'assignees'>) => {
+        const newProject: Project = {
+            id: crypto.randomUUID(),
+            ...data,
+            assignees: [],
+        };
+        try {
+            await createProject(newProject);
+            setProjects([...projects, newProject]);
+            setIsModalOpen(false);
+            addNotification('success', 'Project created successfully');
+        } catch (error) {
+            console.error(error);
+            addNotification('error', 'Failed to create project');
+        }
+    };
+
+    const handleUpdateProject = async (data: Omit<Project, 'id' | 'assignees'>) => {
+        if (!editingProject) return;
+        const updatedProject = { ...editingProject, ...data };
+        try {
+            await updateProject(updatedProject);
+            setProjects(projects.map(p => p.id === editingProject.id ? updatedProject : p));
+            setIsModalOpen(false);
+            setEditingProject(undefined);
+            addNotification('success', 'Project updated successfully');
+        } catch (error) {
+            console.error(error);
+            addNotification('error', 'Failed to update project');
+        }
+    };
+
+    const openCreateModal = () => {
+        setEditingProject(undefined);
+        setIsModalOpen(true);
+    };
 
     const columns = [
         { id: 'todo', label: 'To Do', color: 'bg-gray-100 dark:bg-gray-800' },
@@ -176,8 +195,10 @@ const Projects: React.FC = () => {
 
                 if (projects[activeIndex].status !== projects[overIndex].status) {
                     const newProjects = [...projects];
-                    newProjects[activeIndex].status = projects[overIndex].status;
-                    return arrayMove(newProjects, activeIndex, overIndex - 1); // simple reorder logic
+                    newProjects[activeIndex] = { ...newProjects[activeIndex], status: projects[overIndex].status };
+                    // We need to persist this change. Since drag over happens frequently, 
+                    // we usually wait for drag end. But for visual feedback we update state here.
+                    return arrayMove(newProjects, activeIndex, overIndex - 1);
                 }
 
                 return arrayMove(projects, activeIndex, overIndex);
@@ -191,14 +212,35 @@ const Projects: React.FC = () => {
             setProjects((projects) => {
                 const activeIndex = projects.findIndex((p) => p.id === activeId);
                 const newProjects = [...projects];
-                newProjects[activeIndex].status = overId as Project['status'];
+                if (newProjects[activeIndex].status !== overId) {
+                    newProjects[activeIndex] = { ...newProjects[activeIndex], status: overId as Project['status'] };
+                }
                 return arrayMove(newProjects, activeIndex, activeIndex);
             });
         }
     };
 
-    const handleDragEnd = () => {
+    const handleDragEnd = async (event: any) => {
+        const { active, over } = event;
         setActiveId(null);
+
+        if (!over) return;
+
+        const activeId = active.id;
+        const project = projects.find(p => p.id === activeId);
+
+        if (project) {
+            const currentProject = projects.find(p => p.id === activeId);
+            if (currentProject) {
+                try {
+                    await updateProject(currentProject);
+                } catch (error) {
+                    console.error("Failed to update project status", error);
+                    addNotification('error', 'Failed to save project status');
+                    fetchProjects(); // Revert on error
+                }
+            }
+        }
     };
 
     return (
@@ -211,7 +253,10 @@ const Projects: React.FC = () => {
                             Track and manage your team's projects.
                         </p>
                     </div>
-                    <button className="flex items-center rounded-md bg-primary-600 px-4 py-2 text-sm font-medium text-white hover:bg-primary-700 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2">
+                    <button
+                        onClick={openCreateModal}
+                        className="flex items-center rounded-md bg-primary-600 px-4 py-2 text-sm font-medium text-white hover:bg-primary-700 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2"
+                    >
                         <Plus className="mr-2 h-4 w-4" />
                         New Project
                     </button>
@@ -260,6 +305,15 @@ const Projects: React.FC = () => {
                         ) : null}
                     </DragOverlay>
                 </DndContext>
+
+                {isModalOpen && (
+                    <ProjectModal
+                        isOpen={isModalOpen}
+                        onClose={() => setIsModalOpen(false)}
+                        onSubmit={editingProject ? handleUpdateProject : handleCreateProject}
+                        project={editingProject}
+                    />
+                )}
             </div>
         </PageTransition>
     );
